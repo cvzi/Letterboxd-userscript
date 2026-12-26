@@ -12,7 +12,7 @@
 // @grant       GM.getValue
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js
 // @license     GPL-3.0-or-later; https://www.gnu.org/licenses/gpl-3.0.txt
-// @version     32
+// @version     33
 // @connect     letterboxd.com
 // @match       https://play.google.com/store/movies/details/*
 // @match       https://www.amazon.ca/*
@@ -43,6 +43,7 @@
 // @match       https://www.nme.com/reviews/film-reviews/*
 // @match       https://itunes.apple.com/*
 // @match       https://thetvdb.com/movies/*
+// @match       https://torrentgalaxy.info/imdb-detail/*
 // @match       https://rlsbb.ru/*/
 // @match       https://www.sho.com/*
 // @match       https://www.gog.com/*
@@ -196,15 +197,22 @@ async function removeFromWhiteList () {
 const current = {
   type: null,
   query: null,
-  year: null
+  year: null,
+  site: null,
+  product: null
 }
 
-async function searchMovie (query, type, year, forceList) {
+async function searchMovie (query, type, year, site, product, forceList) {
   // Load data from letterboxd search API or from cache
 
   current.type = type
   current.query = query
   current.year = year
+
+  if (site != null && product != null) {
+    current.site = site
+    current.product = product
+  }
 
   let whitelist = JSON.parse(await GM.getValue('whitelist', '{}'))
 
@@ -442,7 +450,7 @@ function showMovieList (arr, time) {
 
   // More results
   for (let i = 1; i < arr.length; i++) {
-    const entry = $('<div style="position:relative"><a style="font-size:small; color:#136CB2; " href="' + baseURL + arr[i].url + '">' + imgFrame(arr[i].url, 0.5) + '<div style="max-width:350px;display:inline-block">' + arr[i].name + (arr[i].originalTitle ? ' [' + arr[i].originalTitle + ']' : '') + (arr[0].releaseYear ? ' (' + arr[0].releaseYear + ')' : '') + '</div></a></div>').click(selectMovie).appendTo(more)
+    const entry = $('<div style="position:relative"><a style="font-size:small; color:#136CB2; " href="' + baseURL + arr[i].url + '">' + imgFrame(arr[i].url, 0.5) + '<div style="max-width:350px;display:inline-block">' + arr[i].name + (arr[i].originalTitle ? ' [' + arr[i].originalTitle + ']' : '') + (arr[i].releaseYear ? ' (' + arr[i].releaseYear + ')' : '') + '</div></a></div>').click(selectMovie).appendTo(more)
     entry[0].dataset.movie = JSON.stringify(arr[i])
   }
 
@@ -630,9 +638,12 @@ Reset
   })
   $('<span title="Wrong movie!" style="cursor:pointer; float:right; color:#789; font-size: 11px">&#128581;</span>').appendTo(sub).click(function () {
     removeFromWhiteList()
-    searchMovie(current.query, current.type, current.year, true)
+    searchMovie(current.query, current.type, current.year, null, null, true)
   })
   $('<span style="clear:right">').appendTo(sub)
+  if (current.site && 'onRatingShown' in current.site && typeof current.site.onRatingShown === 'function') {
+    current.site.onRatingShown(div)
+  }
 }
 
 const Always = () => true
@@ -846,6 +857,26 @@ const sites = {
       data: () => document.getElementById('series_title').firstChild.textContent.trim()
     }]
   },
+  TorrentGalaxy: {
+    host: ['torrentgalaxy.info'],
+    condition: Always,
+    products: [{
+      condition: () => parseLDJSON('@type', (j) => (j['@type'] === 'Movie')) === 'Movie',
+      type: 'movie',
+      data: () => {
+        const title = parseLDJSON('name', (j) => (j['@type'] === 'Movie'))
+        let year = null
+        if (document.querySelector('h1') && document.querySelector('h1').textContent.trim().match(/ (\d{4})$/)) {
+          year = parseInt(document.querySelector('h1').textContent.trim().match(/ (\d{4})$/)[1])
+        }
+        return [title, year]
+      }
+    }],
+    onRatingShown: () => {
+      // Remove tooltip class from barcolumn, tooltip class has different styling on TorrentGalaxy and breaks the layout of the rating histogram
+      document.querySelectorAll('.barcolumn.tooltip').forEach(e => e.classList.remove('tooltip'))
+    }
+  },
   itunes: {
     host: ['itunes.apple.com'],
     condition: Always,
@@ -997,12 +1028,12 @@ function main () {
           if (data) {
             if (Array.isArray(data)) {
               if (data[1]) {
-                searchMovie(data[0].trim(), site.products[i].type, parseInt(data[1]))
+                searchMovie(data[0].trim(), site.products[i].type, parseInt(data[1]), site, site.products[i])
               } else {
-                searchMovie(data.trim(), site.products[i].type)
+                searchMovie(data.trim(), site.products[i].type, null, site, site.products[i])
               }
             } else {
-              searchMovie(data.trim(), site.products[i].type)
+              searchMovie(data.trim(), site.products[i].type, null, site, site.products[i])
             }
             dataFound = true
           }
